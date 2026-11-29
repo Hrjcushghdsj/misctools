@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Home2 Recap Generator</title>
+<title>Home2 Night Audit Recap Generator</title>
 <style>
   :root{
     --bg:#f5f6f8; --card:#fff; --ink:#1c2430; --muted:#5b6675;
@@ -14,8 +14,8 @@
   .wrap{max-width:840px;margin:0 auto}
   h1{font-size:22px;margin:0 0 16px}
   h2{font-size:16px;margin:0 0 12px}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:18px;margin-bottom:16px}
-  .field{margin-bottom:14px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:18px;margin-bottom:10px}
+  .field{margin-bottom:0px}
   label{display:block;font-weight:600;margin-bottom:6px;font-size:14px}
   input[type=date],input[type=number],input[type=file]{
     width:100%;padding:9px 10px;border:1px solid var(--border);border-radius:8px;font:inherit;background:#fff;color:inherit
@@ -37,15 +37,18 @@
 
   .hidden{display:none !important}
 
-  /* ---- input grid (2x2) ---- */
-  .input-grid{
+.row.centered{
+  justify-content:center;
+}
+
+  .side-by-side{
     display:grid;
     grid-template-columns:1fr 1fr;
     gap:20px 24px;
   }
-  .input-grid .field{margin-bottom:0}
+  .side-by-side .field{margin-bottom:0}
   @media (max-width:640px){
-    .input-grid{grid-template-columns:1fr}
+    .side-by-side{grid-template-columns:1fr}
   }
 
   /* ---- large bottom spacer ---- */
@@ -87,60 +90,58 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>Home2 Recap Generator</h1>
+  <h1>Home2 Night Audit Recap Generator</h1>
 
   <div class="card">
-    <div class="input-grid">
-      <!-- Top left: Date -->
+     <div class="side-by-side">
+      <!-- Date -->
       <div class="field">
         <label for="reportDate">Date of Report</label>
         <input type="date" id="reportDate" />
       </div>
 
-      <!-- Top right: Current Rooms for Tonight -->
+      <!-- Current Rooms for Tonight -->
       <div class="field">
-        <label for="roomsTonight">Current Rooms for Tonight (see PEP &gt; Availability &gt; Sold)</label>
+        <label for="roomsTonight">Current Rooms for Tonight (PEP &gt; Availability &gt; Sold)</label>
         <input type="number" id="roomsTonight" min="0" step="1" placeholder="e.g. 42" />
       </div>
+    </div>
+  </div>
 
-      <!-- Bottom left: ORR CSV -->
-      <div class="field">
-        <label for="orrFile">Operational Revenue Reporting (.csv)</label>
-        <input type="file" id="orrFile" accept=".csv,text/csv" />
-        <div class="hint" id="orrHint">Must include at least 30 days of history, inclusive of the report date (e.g. 10/22–11/20).</div>
-        <div class="download-link hidden" id="orrDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Click here to download the report</a></div>
-      </div>
+  <div class="card">
+    <!-- ORR CSV -->
+    <div class="field">
+      <label for="orrFile">Operational Revenue Reporting (.csv)</label>
+      <input type="file" id="orrFile" accept=".csv,text/csv" />
+      <div class="hint" id="orrHint">Must include at least 30 days of history, inclusive of the report date (e.g. 10/22–11/20).</div>
+      <div class="download-link hidden" id="orrDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Download Operational Revenue Report</a></div>
+    </div>
+  </div>
 
-      <!-- Bottom right: Hotel Statistics XLSX -->
-      <div class="field">
-        <label for="hsFile">Hotel Statistics (.xlsx)</label>
-        <input type="file" id="hsFile" accept=".xlsx,.xls" />
-        <div class="hint">Must contain “Room Statistics” and “Revenue Performance” tables.</div>
-        <div class="download-link hidden" id="hsDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Click here to download the report</a></div>
-      </div>
+  <div class="card">
+    <!-- Hotel Statistics XLSX -->
+    <div class="field">
+      <label for="hsFile">Hotel Statistics (.xlsx)</label>
+      <input type="file" id="hsFile" accept=".xlsx,.xls" />
+      <div class="hint">Must contain “Room Statistics” and “Revenue Performance” tables.</div>
+      <div class="download-link hidden" id="hsDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Download Hotel Statistics</a></div>
+    </div>
+  </div>
 
-      <!-- Final Audit XLSX -->
-      <div class="field">
-        <label for="faFile">Final Audit (.xlsx)</label>
-        <input type="file" id="faFile" accept=".xlsx,.xls" />
-        <div class="hint">Must contain a “Payments” table with a “Net Today” column.</div>
-        <div class="download-link hidden" id="faDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Click here to download the report</a></div>
-      </div>
+  <div class="card">
+    <!-- Final Audit XLSX -->
+    <div class="field">
+      <label for="faFile">Final Audit (.xlsx)</label>
+      <input type="file" id="faFile" accept=".xlsx,.xls" />
+      <div class="hint">Must contain a “Payments” table with a “Net Today” column.</div>
+      <div class="download-link hidden" id="faDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Download Final Audit Report</a></div>
     </div>
   </div>
 
   <div id="messages"></div>
 
   <div class="card">
-    <div class="output-section">
-      <h2>Full Report</h2>
-      <pre id="outputFull"></pre>
-    </div>
-    <div class="output-section">
-      <h2>Summary Report</h2>
-      <pre id="outputSummary"></pre>
-    </div>
-    <div class="row" id="actionRow">
+    <div class="row centered" id="actionRow">
       <button id="copyFull" disabled>Copy Full</button>
       <button id="copySummary" class="secondary" disabled>Copy Summary</button>
       <button id="copySubject" class="secondary">Copy Subject</button>
@@ -150,6 +151,15 @@
         <button id="moreBtn" class="secondary">More ▾</button>
         <div id="moreMenu" class="dropdown-menu hidden"></div>
       </div>
+    </div>
+
+    <div class="output-section" style="margin-top:16px;">
+      <h2>Full Report</h2>
+      <pre id="outputFull"></pre>
+    </div>
+    <div class="output-section">
+      <h2>Summary Report</h2>
+      <pre id="outputSummary"></pre>
     </div>
 
     <!-- Sent confirmations (shown after a send button is used) -->
@@ -256,11 +266,11 @@ function updateOrrHint() {
   const reportISO = $('reportDate').value;
   const hint = $('orrHint');
   if (!reportISO) {
-    hint.textContent = 'Must include dates between — and — (inclusive)';
+    hint.textContent = 'Must include dates between — and — (inclusive).';
     return;
   }
   const start = addDays(reportISO, -29);   // 30 days inclusive
-  hint.textContent = `Must include dates between ${monthDay(start)} and ${monthDay(reportISO)} (inclusive)`;
+  hint.textContent = `Must include dates between ${monthDay(start)} and ${monthDay(reportISO)} (inclusive).`;
 }
 /* ------------------------------------------------------------------ */
 /* Universal date parser                                              */
