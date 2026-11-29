@@ -142,15 +142,23 @@
 
   <div class="card">
     <div class="row centered" id="actionRow">
-      <button id="copyFull" disabled>Copy Full</button>
+      <button id="copyFull" disabled>Copy Full Report</button>
       <button id="copySummary" class="secondary" disabled>Copy Summary</button>
-      <button id="copySubject" class="secondary">Copy Subject</button>
+      <button id="copySubject" class="secondary">Copy Email Subject</button>
       <button id="sendFull" class="hidden" disabled>Send Full Report</button>
       <button id="sendSummary" class="secondary hidden" disabled>Send Summary</button>
       <div id="moreDropdown" class="dropdown hidden">
         <button id="moreBtn" class="secondary">More ▾</button>
         <div id="moreMenu" class="dropdown-menu hidden"></div>
       </div>
+    </div>
+
+    <!-- Sent confirmations (shown after a send button is used) -->
+    <div id="sentFullMsg" class="sent-msg hidden">
+      Full Report sent. <a id="sentFullLink" href="#" target="_blank" rel="noopener noreferrer">Click here</a> to send again.
+    </div>
+    <div id="sentSummaryMsg" class="sent-msg hidden">
+      Summary sent. <a id="sentSummaryLink" href="#" target="_blank" rel="noopener noreferrer">Click here</a> to send again.
     </div>
 
     <div class="output-section" style="margin-top:16px;">
@@ -160,14 +168,6 @@
     <div class="output-section">
       <h2>Summary Report</h2>
       <pre id="outputSummary"></pre>
-    </div>
-
-    <!-- Sent confirmations (shown after a send button is used) -->
-    <div id="sentFullMsg" class="sent-msg hidden">
-      Full Report sent. <a id="sentFullLink" href="#" target="_blank" rel="noopener noreferrer">Click here</a> to send again.
-    </div>
-    <div id="sentSummaryMsg" class="sent-msg hidden">
-      Summary sent. <a id="sentSummaryLink" href="#" target="_blank" rel="noopener noreferrer">Click here</a> to send again.
     </div>
   </div>
 </div>
