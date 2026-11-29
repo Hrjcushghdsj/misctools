@@ -28,7 +28,7 @@
   button.secondary{background:#fff;color:var(--accent)}
   button.secondary:disabled{background:#f2f3f5}
   .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-  pre#output{white-space:pre-wrap;background:#e0e0e0;color:#000000;padding:16px;border-radius:8px;
+  pre#outputFull,pre#outputSummary{white-space:pre-wrap;background:#e0e0e0;color:#000000;padding:16px;border-radius:8px;
     font:14px/1.75 ui-monospace,SFMono-Regular,Consolas,monospace;min-height:60px;margin:0 0 14px;overflow-x:auto}
   .na{color:#ff6b6b;font-weight:700}
   .msg{font-size:14px;padding:8px 11px;border-radius:8px;margin-bottom:8px}
@@ -77,6 +77,12 @@
   }
   .dropdown-menu button:hover:not(:disabled){background:#f0f2f5;filter:none}
   .dropdown-menu button:disabled{background:transparent}
+
+  .download-link{margin-top:6px;font-size:13px}
+  .download-link a{color:var(--accent);font-weight:600;text-decoration:none}
+  .download-link a:hover{text-decoration:underline}
+  .output-section{margin-bottom:16px}
+  .output-section h2{margin-top:0}
 </style>
 </head>
 <body>
@@ -102,6 +108,7 @@
         <label for="orrFile">Operational Revenue Reporting (.csv)</label>
         <input type="file" id="orrFile" accept=".csv,text/csv" />
         <div class="hint" id="orrHint">Must include at least 30 days of history, inclusive of the report date (e.g. 10/22–11/20).</div>
+        <div class="download-link hidden" id="orrDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Click here to download the report</a></div>
       </div>
 
       <!-- Bottom right: Hotel Statistics XLSX -->
@@ -109,6 +116,15 @@
         <label for="hsFile">Hotel Statistics (.xlsx)</label>
         <input type="file" id="hsFile" accept=".xlsx,.xls" />
         <div class="hint">Must contain “Room Statistics” and “Revenue Performance” tables.</div>
+        <div class="download-link hidden" id="hsDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Click here to download the report</a></div>
+      </div>
+
+      <!-- Final Audit XLSX -->
+      <div class="field">
+        <label for="faFile">Final Audit (.xlsx)</label>
+        <input type="file" id="faFile" accept=".xlsx,.xls" />
+        <div class="hint">Must contain a “Payments” table with a “Net Today” column.</div>
+        <div class="download-link hidden" id="faDownloadLink"><a href="#" target="_blank" rel="noopener noreferrer">Click here to download the report</a></div>
       </div>
     </div>
   </div>
@@ -116,7 +132,14 @@
   <div id="messages"></div>
 
   <div class="card">
-    <pre id="output"></pre>
+    <div class="output-section">
+      <h2>Full Report</h2>
+      <pre id="outputFull"></pre>
+    </div>
+    <div class="output-section">
+      <h2>Summary Report</h2>
+      <pre id="outputSummary"></pre>
+    </div>
     <div class="row" id="actionRow">
       <button id="copyFull" disabled>Copy Full</button>
       <button id="copySummary" class="secondary" disabled>Copy Summary</button>
@@ -149,6 +172,13 @@
 /* ------------------------------------------------------------------ */
 const $ = id => document.getElementById(id);
 
+/* ------------------------------------------------------------------ */
+/* Download URLs (developer can hard-code here)                        */
+/* ------------------------------------------------------------------ */
+const ORR_REPORT_URL = ''; // e.g. 'https://example.com/orr.csv'
+const HS_REPORT_URL = '';  // e.g. 'https://example.com/hotelstats.xlsx'
+const FA_REPORT_URL = '';  // e.g. 'https://example.com/finalaudit.xlsx'
+
 /* Send-mode URL parameters */
 const urlParams = new URLSearchParams(location.search);
 function normalizeRecipients(raw) {
@@ -157,6 +187,27 @@ function normalizeRecipients(raw) {
 const fullRecipients = normalizeRecipients(urlParams.get('fullrecipients'));
 const summaryRecipients = normalizeRecipients(urlParams.get('summaryrecipients'));
 const sendMode = !!(fullRecipients || summaryRecipients);
+
+/* Resolve download URLs (hard-coded wins over URL parameter) */
+const orrDownloadUrl = ORR_REPORT_URL || urlParams.get('orr_url') || '';
+const hsDownloadUrl = HS_REPORT_URL || urlParams.get('hs_url') || '';
+const faDownloadUrl = FA_REPORT_URL || urlParams.get('fa_url') || '';
+
+function initDownloadLinks() {
+  const map = [
+    { url: orrDownloadUrl, id: 'orrDownloadLink' },
+    { url: hsDownloadUrl, id: 'hsDownloadLink' },
+    { url: faDownloadUrl, id: 'faDownloadLink' }
+  ];
+  map.forEach(({ url, id }) => {
+    if (!url) return;
+    const container = $(id);
+    if (!container) return;
+    const a = container.querySelector('a');
+    if (a) a.href = url;
+    container.classList.remove('hidden');
+  });
+}
 
 const pad2 = n => String(n).padStart(2, '0');
 const toISO = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -602,6 +653,65 @@ function extractADR(table, warn) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Final Audit (XLSX) parsing                                          */
+/* ------------------------------------------------------------------ */
+function countNonBlankFrom1(row) {
+  let count = 0;
+  for (let i = 1; i < row.length; i++) {
+    if (!isBlank(row[i])) count++;
+  }
+  return count;
+}
+
+function parseFAPayments(wb) {
+  const warnings = [];
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) throw new Error('FA workbook has no sheets.');
+  const ws = wb.Sheets[sheetName];
+  if (!ws) throw new Error('FA sheet not found.');
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true, blankrows: true });
+
+  // Find the "Payments" table title (row with blank A, only B filled)
+  let titleIdx = -1;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] || [];
+    if (isBlank(r[0]) && typeof r[1] === 'string' && norm(r[1]).includes('payment') && countNonBlankFrom1(r) === 1) {
+      titleIdx = i;
+      break;
+    }
+  }
+  if (titleIdx < 0) throw new Error('Could not find a "Payments" table in the Final Audit file.');
+
+  const headerIdx = titleIdx + 1;
+  const headers = (rows[headerIdx] || []).map(c => (c == null ? '' : String(c).trim()));
+  const netTodayCol = findCol(headers, h => norm(h).includes('net today'));
+  if (netTodayCol < 0) throw new Error('The "Payments" table has no "Net Today" column.');
+
+  // Scan rows after the header, collecting total rows (A blank, Net Today numeric).
+  // Stop at the next table title (A blank, only B filled) or when two totals are found.
+  const totals = [];
+  for (let i = headerIdx + 1; i < rows.length; i++) {
+    const r = rows[i] || [];
+    if (isBlank(r[0]) && typeof r[1] === 'string' && r[1].trim() !== '' && countNonBlankFrom1(r) === 1) {
+      break; // new table title
+    }
+    if (isBlank(r[0])) {
+      const val = toNumber(r[netTodayCol]);
+      if (val != null) {
+        totals.push(val);
+        if (totals.length === 2) break;
+      }
+    }
+  }
+
+  if (totals.length < 2) {
+    warnings.push(`Only found ${totals.length} total row(s) in the Payments table; expected 2.`);
+  }
+  const actualDeposit = totals.length ? totals.reduce((a, b) => a + b, 0) : null;
+  return { actualDeposit, warnings };
+}
+
+/* ------------------------------------------------------------------ */
 /* State & UI plumbing                                                 */
 /* ------------------------------------------------------------------ */
 const currentOutput = { full: '', summary: '', subject: '' };
@@ -611,7 +721,9 @@ const state = {
   orrFileRef: null,
   orrResult: null,
   hsFileRef: null,
-  hsResult: null
+  hsResult: null,
+  faFileRef: null,
+  faResult: null
 };
 
 function clearMessages() { $('messages').innerHTML = ''; }
@@ -750,6 +862,26 @@ async function getHS(file, seq) {
   return result;
 }
 
+async function getFA(file, seq) {
+  if (state.faFileRef === file && state.faResult) return state.faResult;
+  const warnings = [];
+  let result;
+  try {
+    const buf = await file.arrayBuffer();
+    if (seq !== refreshSeq) return null;
+    const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+    const { actualDeposit, warnings: w } = parseFAPayments(wb);
+    warnings.push(...w);
+    result = { actualDeposit, error: null, warnings };
+  } catch (e) {
+    result = { actualDeposit: null, error: (e && e.message) ? e.message : String(e), warnings };
+  }
+  if (seq !== refreshSeq) return null;
+  state.faFileRef = file;
+  state.faResult = result;
+  return result;
+}
+
 /* ------------------------------------------------------------------ */
 /* Main refresh                                                        */
 /* ------------------------------------------------------------------ */
@@ -765,6 +897,7 @@ async function refresh() {
   const reportISO = $('reportDate').value;
   const orrFile = $('orrFile').files[0] || null;
   const hsFile = $('hsFile').files[0] || null;
+  const faFile = $('faFile').files[0] || null;
   const roomsTonightRaw = $('roomsTonight').value;
 
   let orr = { byDate: null, error: null };
@@ -781,17 +914,27 @@ async function refresh() {
     hs = r;
   }
 
+  let fa = { actualDeposit: null, error: null, warnings: [] };
+  if (faFile) {
+    const r = await getFA(faFile, seq);
+    if (!r || seq !== refreshSeq) return;
+    fa = r;
+  }
+
   if (orr.error) message('err', 'ORR: ' + orr.error);
   if (hs.error) message('err', 'Hotel Statistics: ' + hs.error);
+  if (fa.error) message('err', 'Final Audit: ' + fa.error);
   (hs.warnings || []).forEach(w => message('warn', w));
+  (fa.warnings || []).forEach(w => message('warn', w));
 
   const byDate = orr.byDate;
   const roomsSold = hs.roomsSold;
   const mtdRooms = hs.mtdRooms;
   const adr = hs.adr;
+  const actualDeposit = fa.actualDeposit;
   const roomsTonight = (roomsTonightRaw !== '' && isFinite(Number(roomsTonightRaw)))
     ? Number(roomsTonightRaw) : null;
-  const totalDeposit = (roomsSold != null && adr != null) ? roomsSold * adr : null;
+  const calculatedDeposit = (roomsSold != null && adr != null) ? roomsSold * adr : null;
 
   if (byDate && reportISO && !byDate.has(reportISO)) {
     const near = [...byDate.keys()].sort().slice(-5).join(', ');
@@ -799,84 +942,94 @@ async function refresh() {
   }
 
   const NA_HTML = '<span class="na">N/A</span>';
-  const lines = [];
-  const push = (html, text) => lines.push({ html, text });
+  const fullLines = [];
+  const summaryLines = [];
+  const pushFull = (html, text) => fullLines.push({ html, text });
+  const pushSummary = (html, text) => summaryLines.push({ html, text });
+  const pushBoth = (html, text) => { pushFull(html, text); pushSummary(html, text); };
 
   // 1. Rooms Sold
   {
     const v = roomsSold == null ? '' : fmtNum(roomsSold);
-    push(`Rooms Sold: ${v}`, `Rooms Sold: ${v}`);
+    pushBoth(`Rooms Sold: ${v}`, `Rooms Sold: ${v}`);
   }
 
   // 2. ADR
   {
     const v = adr == null ? '' : '$' + fmtMoney(adr);
-    push(`ADR: ${v}`, `ADR: ${v}`);
+    pushBoth(`ADR: ${v}`, `ADR: ${v}`);
   }
 
-  // 3. Day's Total Deposit
+  // 3. Summary: Day's Calculated Deposit (roomsSold * adr)
   {
-    const v = totalDeposit == null ? '' : '$' + fmtMoney(totalDeposit);
-    push(`Day’s Total Deposit: ${v}`, `Day’s Total Deposit: ${v}`);
+    const v = calculatedDeposit == null ? '' : '$' + fmtMoney(calculatedDeposit);
+    pushSummary(`Day’s Calculated Deposit: ${v}`, `Day’s Calculated Deposit: ${v}`);
   }
 
-  // 4. MTD Rooms Sold
+  // 3. Full: Day's Actual Deposit (from Final Audit)
+  {
+    const v = actualDeposit == null ? '' : '$' + fmtMoney(actualDeposit);
+    pushFull(`Day’s Actual Deposit: ${v}`, `Day’s Actual Deposit: ${v}`);
+  }
+
+  // 4. MTD Rooms Sold (full only)
   {
     const v = mtdRooms == null ? '' : fmtNum(mtdRooms);
-    push(`MTD Rooms Sold: ${v}`, `MTD Rooms Sold: ${v}`);
+    pushFull(`MTD Rooms Sold: ${v}`, `MTD Rooms Sold: ${v}`);
   }
 
-  // 5. Daily Revenue
+  // 5. Daily Revenue (full only)
   {
     let v = '';
     if (reportISO && byDate) {
       const n = byDate.has(reportISO) ? byDate.get(reportISO) : 0;
       v = '$' + fmtMoney(n);
     }
-    push(`Daily Revenue: ${v}`, `Daily Revenue: ${v}`);
+    pushFull(`Daily Revenue: ${v}`, `Daily Revenue: ${v}`);
   }
 
-  // 6. MTD Revenue
+  // 6. MTD Revenue (full only)
   {
     if (!reportISO || !byDate) {
-      push('MTD Revenue: ', 'MTD Revenue: ');
+      pushFull('MTD Revenue: ', 'MTD Revenue: ');
     } else {
       const start = firstOfMonth(reportISO);
       if (!windowCovered(byDate, start, reportISO)) {
-        push(`MTD Revenue: ${NA_HTML}`, 'MTD Revenue: N/A');
+        pushFull(`MTD Revenue: ${NA_HTML}`, 'MTD Revenue: N/A');
       } else {
         const v = '$' + fmtMoney(sumRange(byDate, start, reportISO));
-        push(`MTD Revenue: ${v}`, `MTD Revenue: ${v}`);
+        pushFull(`MTD Revenue: ${v}`, `MTD Revenue: ${v}`);
       }
     }
   }
 
-  // 7. 30 Day Rolling Revenue
+  // 7. 30 Day Rolling Revenue (full only)
   {
     if (!reportISO || !byDate) {
-      push('30 Day Rolling Revenue: ', '30 Day Rolling Revenue: ');
+      pushFull('30 Day Rolling Revenue: ', '30 Day Rolling Revenue: ');
     } else {
       const start = addDays(reportISO, -29);
       if (!windowCovered(byDate, start, reportISO)) {
-        push(`30 Day Rolling Revenue: ${NA_HTML}`, '30 Day Rolling Revenue: N/A');
+        pushFull(`30 Day Rolling Revenue: ${NA_HTML}`, '30 Day Rolling Revenue: N/A');
       } else {
         const v = '$' + fmtMoney(sumRange(byDate, start, reportISO));
         const range = `${monthDay(start)}-${monthDay(reportISO)}`;
-        push(`30 Day Rolling Revenue: ${v}    ${range}`, `30 Day Rolling Revenue: ${v}    ${range}`);
+        pushFull(`30 Day Rolling Revenue: ${v}    ${range}`, `30 Day Rolling Revenue: ${v}    ${range}`);
       }
     }
   }
 
-  // 8. Current Rooms for Tonight
+  // 8. Current Rooms for Tonight (full only)
   {
     const v = roomsTonight == null ? '' : fmtNum(roomsTonight);
-    push(`Current Rooms for Tonight: ${v}`, `Current Rooms for Tonight: ${v}`);
+    pushFull(`Current Rooms for Tonight: ${v}`, `Current Rooms for Tonight: ${v}`);
   }
 
-  $('output').innerHTML = lines.map(l => l.html).join('\n');
+  $('outputFull').innerHTML = fullLines.map(l => l.html).join('\n');
+  $('outputSummary').innerHTML = summaryLines.map(l => l.html).join('\n');
 
-  currentOutput.full = lines.map(l => l.text).join('\n');
-  currentOutput.summary = lines.slice(0, 3).map(l => l.text).join('\n');
+  currentOutput.full = fullLines.map(l => l.text).join('\n');
+  currentOutput.summary = summaryLines.map(l => l.text).join('\n');
 
   if (reportISO) {
     const rd = isoToDate(reportISO);
@@ -887,7 +1040,7 @@ async function refresh() {
   }
 
   readiness.summary = roomsSold != null && adr != null;
-  readiness.full = readiness.summary && !!byDate && byDate.size > 0 && roomsTonight != null && !!reportISO;
+  readiness.full = readiness.summary && !!byDate && byDate.size > 0 && roomsTonight != null && !!reportISO && actualDeposit != null;
   readiness.subject = !!reportISO;
 
   updateCopyButtons();
@@ -978,7 +1131,7 @@ function initSendMode() {
 /* ------------------------------------------------------------------ */
 /* Wire up                                                             */
 /* ------------------------------------------------------------------ */
-['reportDate', 'roomsTonight', 'orrFile', 'hsFile'].forEach(id => {
+['reportDate', 'roomsTonight', 'orrFile', 'hsFile', 'faFile'].forEach(id => {
   const el = $(id);
   el.addEventListener('input', scheduleRefresh);
   el.addEventListener('change', scheduleRefresh);
@@ -989,6 +1142,7 @@ wireCopy($('copySummary'), () => currentOutput.summary);
 wireCopy($('copySubject'), () => currentOutput.subject);
 
 initSendMode();
+initDownloadLinks();
 
 $('reportDate').addEventListener('input', updateOrrHint);
 $('reportDate').addEventListener('change', updateOrrHint);
