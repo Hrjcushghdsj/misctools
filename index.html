@@ -37,13 +37,23 @@
   }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
   li a {
-    display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+    display: block;
     padding: .75rem 1rem; border: 1px solid var(--border); border-radius: 8px;
     background: var(--card); color: var(--accent); text-decoration: none;
   }
-  li a:hover { background: var(--card-hover); text-decoration: underline; }
+  li a:hover { background: var(--card-hover); }
+  .row {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+  }
   .name { word-break: break-all; }
+  li a:hover .name { text-decoration: underline; }
   .meta { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+  .desc {
+    display: block; margin-top: .2rem;
+    color: var(--muted); font-size: .875rem; line-height: 1.4;
+    word-break: break-word;
+  }
+  .desc:empty { display: none; }
   .status { color: var(--muted); font-size: .9rem; }
   .status.error { color: var(--error); }
   li[hidden] { display: none; }
@@ -65,6 +75,13 @@
   // Set this if GitHub Pages publishes a branch other than the repo's default
   // branch (e.g. 'gh-pages'). Leave null to use the default branch.
   const BRANCH = null;
+
+  // How many HTML files to fetch in parallel while looking for descriptions.
+  const DESCRIPTION_CONCURRENCY = 5;
+
+  // Matches a comment whose content starts with "Description:".
+  // Capture group 1 is the description text (already stripped of the prefix).
+  const DESCRIPTION_RE = /<!--\s*Description:\s*([\s\S]*?)-->/i;
 
   const titleEl    = document.getElementById('title');
   const subtitleEl = document.getElementById('subtitle');
@@ -126,12 +143,58 @@
     return all;
   }
 
-  /* ---------- 3. Render the index ---------- */
+  /* ---------- 3. Run async jobs with a concurrency limit ---------- */
+  async function runPool(jobs, limit) {
+    let next = 0;
+    const workers = Array.from(
+      { length: Math.min(limit, jobs.length) },
+      async () => {
+        while (next < jobs.length) {
+          const job = jobs[next++];
+          try { await job(); } catch { /* individual failures are non-fatal */ }
+        }
+      }
+    );
+    await Promise.all(workers);
+  }
+
+  /* ---------- 4. Extract the description comment from an HTML page ---------- */
+  async function loadDescription(href) {
+    const signal = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout)
+      ? AbortSignal.timeout(15000)
+      : undefined;
+
+    const res = await fetch(href, { signal });
+    if (!res.ok) return '';
+
+    const text = await res.text();
+    const m = text.match(DESCRIPTION_RE);
+    if (!m) return '';
+
+    return m[1].replace(/\s+/g, ' ').trim();
+  }
+
+  /* ---------- 5. Render the index ---------- */
   function formatSize(bytes) {
     if (typeof bytes !== 'number') return '';
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+
+  function applyFilter() {
+    const q = filterEl.value.trim().toLowerCase();
+    let visible = 0;
+    for (const li of listEl.children) {
+      const haystack = (
+        li.querySelector('.name').textContent + ' ' +
+        li.querySelector('.desc').textContent
+      ).toLowerCase();
+      const show = haystack.includes(q);
+      li.hidden = !show;
+      if (show) visible++;
+    }
+    setStatus(q && visible === 0 ? 'No pages match your filter.' : '');
   }
 
   function render(owner, repo, segs, items) {
@@ -166,49 +229,71 @@
       return;
     }
 
+    // --- Phase 1: build the links (and name/size) synchronously ---
     const frag = document.createDocumentFragment();
+    const jobs = [];
+
     for (const file of pages) {
+      const href = base + encodeURIComponent(file.name);
+
       const li = document.createElement('li');
       const a = document.createElement('a');
-      a.href = base + encodeURIComponent(file.name);
+      a.href = href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      
+      const row = document.createElement('span');
+      row.className = 'row';
 
       const name = document.createElement('span');
       name.className = 'name';
       name.textContent = file.name;
-      a.append(name);
+      row.append(name);
 
       const size = formatSize(file.size);
       if (size) {
         const meta = document.createElement('span');
         meta.className = 'meta';
         meta.textContent = size;
-        a.append(meta);
+        row.append(meta);
       }
 
+      const desc = document.createElement('span');
+      desc.className = 'desc';
+
+      a.append(row, desc);
       li.append(a);
       frag.append(li);
-    }
-    listEl.append(frag);
 
-    // Live filter
+      // --- Phase 2 job: fetch this page and fill in its description ---
+      jobs.push(async () => {
+        const text = await loadDescription(href);
+        if (text) {
+          desc.textContent = text;
+          // Re-run the filter so a currently active query sees the new text.
+          if (filterEl.value) applyFilter();
+        }
+      });
+    }
+
+    listEl.append(frag);
     filterEl.hidden = pages.length < 2;
     filterEl.value = '';
-    filterEl.oninput = () => {
-      const q = filterEl.value.trim().toLowerCase();
-      let visible = 0;
-      for (const li of listEl.children) {
-        const name = li.querySelector('.name').textContent.toLowerCase();
-        const show = name.includes(q);
-        li.hidden = !show;
-        if (show) visible++;
-      }
-      setStatus(q && visible === 0 ? 'No pages match your filter.' : '');
-    };
+    filterEl.oninput = applyFilter;
 
-    setStatus('');
+    // --- Phase 3: load descriptions in the background ---
+    setStatus(`Loading descriptions… 0/${jobs.length}`);
+    let done = 0;
+    const tracked = jobs.map(job => async () => {
+      await job();
+      done++;
+      setStatus(`Loading descriptions… ${done}/${jobs.length}`);
+    });
+
+    runPool(tracked, DESCRIPTION_CONCURRENCY).then(() => setStatus(''));
   }
 
-  /* ---------- 4. Go ---------- */
+  /* ---------- 6. Go ---------- */
   (async function main() {
     try {
       const { owner, repo, segs } = getRepoFromUrl();
