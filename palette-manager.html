@@ -597,6 +597,7 @@
         const showcaseDescriptionInput = document.getElementById('showcase-subtitle');
         const includeDateCheckbox = document.getElementById('include-date-checkbox');
         const loadingOverlay = document.getElementById('loadingOverlay');
+        const loadingOverlayText = loadingOverlay.querySelector('p');
 
         function checkForDuplicate(name, excludeIndex = -1) {
             // Check if a color with the same name already exists (case-insensitive)
@@ -1872,7 +1873,10 @@
             });
         }
         
-        async function importFromXLSX(file) {
+        // NOTE: This function now accepts a Blob (a File is also a Blob).
+        // This allows both the file picker (`importFromExcel`) and the URL loader
+        // (`loadPaletteFromUrl`) to share the exact same parsing logic.
+        async function importFromXLSX(blob) {
             const reader = new FileReader();
             
             return new Promise((resolve, reject) => {
@@ -2000,7 +2004,7 @@
                 };
                 
                 reader.onerror = reject;
-                reader.readAsArrayBuffer(file);
+                reader.readAsArrayBuffer(blob);
             });
         }
         
@@ -2233,6 +2237,120 @@
             URL.revokeObjectURL(url);
         }
 
+        // ============================================================
+        // URL-driven palette loading (#palette=... or ?palette=...)
+        // ============================================================
+        const PALETTE_PARAM = 'palette';
+        let lastLoadedUrl = null;
+
+        function getPaletteUrlFromLocation() {
+            const url = new URL(window.location.href);
+
+            // 1) ?palette=<url>  — URLSearchParams already percent-decodes
+            const fromQuery = url.searchParams.get(PALETTE_PARAM);
+            if (fromQuery) {
+                return { url: fromQuery, source: 'query', decoded: true };
+            }
+
+            // 2) #palette=<url>  or  #?palette=<url>
+            if (url.hash && url.hash.length > 1) {
+                let hash = url.hash.substring(1);
+                if (hash.startsWith('?')) hash = hash.substring(1);
+
+                // Take everything after "palette=" up to end. This preserves
+                // "&" inside the URL value (which URLSearchParams would split on).
+                if (hash.startsWith(PALETTE_PARAM + '=')) {
+                    return {
+                        url: hash.substring(PALETTE_PARAM.length + 1),
+                        source: 'hash',
+                        decoded: false
+                    };
+                }
+
+                // Fall back for multi-param hashes like "#foo=1&palette=..."
+                const hashParams = new URLSearchParams(hash);
+                const fromHash = hashParams.get(PALETTE_PARAM);
+                if (fromHash) {
+                    return { url: fromHash, source: 'hash', decoded: true };
+                }
+            }
+
+            return null;
+        }
+
+        async function loadPaletteFromUrl(rawUrl) {
+            // Avoid re-fetching the same URL on every hashchange/popstate
+            if (rawUrl === lastLoadedUrl) return;
+            lastLoadedUrl = rawUrl;
+
+            // Validate the URL
+            let target;
+            try {
+                target = new URL(rawUrl, window.location.href);
+            } catch {
+                lastLoadedUrl = null;
+                alert('Invalid palette URL.');
+                return;
+            }
+            if (!['http:', 'https:'].includes(target.protocol)) {
+                lastLoadedUrl = null;
+                alert('Palette URL must be http(s).');
+                return;
+            }
+
+            // Show the overlay with an accurate message
+            const previousOverlayText = loadingOverlayText.textContent;
+            loadingOverlayText.textContent = 'Loading palette from URL...';
+            loadingOverlay.style.display = 'flex';
+
+            try {
+                const response = await fetch(target.href);
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status} ${response.statusText}`);
+                }
+
+                const blob = await response.blob();
+
+                // Replace, don't append: if the cache/palette already holds colors
+                // (either from a previous session in localStorage or from earlier
+                // in this session), clear it so the URL's palette becomes the
+                // entire palette. Done *after* a successful fetch so a failed
+                // load can never destroy existing colors.
+                if (colors.length > 0) {
+                    colors = [];
+                    saveToLocalStorage();
+                    renderColorList();
+                    renderShowcase();
+                    cancelEdit();
+                }
+
+                // Same code path as the file picker — "exactly as a file import"
+                await importFromXLSX(blob);
+            } catch (err) {
+                console.error('Failed to load palette from URL:', err);
+                lastLoadedUrl = null; // allow retry
+                alert(`Could not load palette from URL:\n${rawUrl}\n\n${err.message || err}`);
+            } finally {
+                loadingOverlayText.textContent = previousOverlayText;
+                loadingOverlay.style.display = 'none';
+            }
+        }
+
+        function handlePaletteParam() {
+            const found = getPaletteUrlFromLocation();
+            if (!found) return;
+
+            let candidate = found.url;
+            if (!found.decoded) {
+                // Only decode if it looks percent-encoded (avoids throwing on literal %)
+                if (/%[0-9A-Fa-f]{2}/.test(candidate)) {
+                    try { candidate = decodeURIComponent(candidate); } catch { /* leave as-is */ }
+                }
+            }
+
+            loadPaletteFromUrl(candidate);
+        }
+
         // Initialize event listeners
         colorValueInput.addEventListener('input', updateColorPreview);
         colorTypeSelect.addEventListener('change', updateColorPreview);
@@ -2250,6 +2368,10 @@
         
         saveShowcaseBtn.addEventListener('click', saveShowcaseAsHtml);
 
+        // React to hash / history changes so pasting a new #palette=... works
+        window.addEventListener('hashchange', handlePaletteParam);
+        window.addEventListener('popstate', handlePaletteParam);
+
         // Load any saved colors on page load
         document.addEventListener('DOMContentLoaded', function() {
             renderColorList();
@@ -2258,6 +2380,9 @@
             
             // Set default showcase title
             showcaseTitleInput.value = 'Color Palette';
+
+            // NEW: load palette from ?palette=... or #palette=... if present
+            handlePaletteParam();
         });
     </script>
 </body>
